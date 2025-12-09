@@ -64,10 +64,14 @@ export function registerTelegramTrigger({
           const from = message.from || {};
           const botUsername = process.env.TELEGRAM_BOT_USERNAME || "";
           
-          const messageText = message.text || "";
+          // Handle both text messages and media captions
+          const messageText = message.text || message.caption || "";
+          
+          // Check for bot mention in text entities or caption entities
+          const entities = message.entities || message.caption_entities || [];
           const isBotMentioned = botUsername ? 
             messageText.toLowerCase().includes(`@${botUsername.toLowerCase()}`) ||
-            (message.entities || []).some((e: any) => 
+            entities.some((e: any) => 
               e.type === "mention" && 
               messageText.substring(e.offset, e.offset + e.length).toLowerCase() === `@${botUsername.toLowerCase()}`
             ) : false;
