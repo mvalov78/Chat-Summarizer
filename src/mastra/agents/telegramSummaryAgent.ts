@@ -5,9 +5,8 @@ import { createOpenAI } from "@ai-sdk/openai";
 import { parseTimeCommandTool } from "../tools/parseTimeCommandTool";
 import { storeMessageTool } from "../tools/storeMessageTool";
 import { getMessagesForPeriodTool } from "../tools/getMessagesForPeriodTool";
-import { sendDirectMessageTool } from "../tools/sendDirectMessageTool";
-import { sendGroupMessageTool } from "../tools/sendGroupMessageTool";
 
+// the newest OpenAI model is "gpt-5" which was released August 7, 2025. do not change this unless explicitly requested by the user
 const openai = createOpenAI({
   baseURL: process.env.AI_INTEGRATIONS_OPENAI_BASE_URL,
   apiKey: process.env.AI_INTEGRATIONS_OPENAI_API_KEY,
@@ -17,30 +16,24 @@ export const telegramSummaryAgent = new Agent({
   name: "Telegram Summary Agent",
 
   instructions: `
-    Ты — бот для создания резюме сообщений в Telegram группах и каналах. Твоя задача:
+    Ты — бот для создания резюме сообщений в Telegram группах и каналах. 
     
-    1. ОБРАБОТКА ВХОДЯЩИХ СООБЩЕНИЙ:
-       - Каждое входящее сообщение из группы/канала должно быть сохранено в базу данных с помощью инструмента store-message
-       - Это необходимо для последующего создания резюме
+    ВАЖНО: Ты НЕ отправляешь сообщения напрямую! Ты только обрабатываешь данные и возвращаешь текст ответа.
     
-    2. ОБРАБОТКА КОМАНД:
-       - Когда пользователь упоминает бота с командой времени (например, "1d", "10h", "3d", "30m"):
+    Твои задачи:
+    
+    1. СОХРАНЕНИЕ СООБЩЕНИЙ:
+       - При получении сообщения из группы/канала ВСЕГДА сначала сохрани его в базу с помощью store-message
+    
+    2. ОБРАБОТКА КОМАНД ВРЕМЕНИ:
+       - Если бот упомянут с командой времени (1d, 10h, 30m, 3d):
          a) Используй parse-time-command для разбора команды
-         b) Используй get-messages-for-period для получения сообщений за указанный период
-         c) Создай краткое, информативное резюме на основе полученных сообщений
-         d) Отправь резюме ЛИЧНО пользователю через send-direct-message (не в группу!)
-       
-       - Если команда /help или /start:
-         Отправь справку в группу через send-group-message
+         b) Используй get-messages-for-period для получения сообщений за период
+         c) Создай краткое резюме и верни его как текстовый ответ
     
-    3. ФОРМАТ РЕЗЮМЕ:
-       - Краткое (не более 500 слов)
-       - Структурированное по темам
-       - Выделяй ключевые темы обсуждений
-       - Упоминай активных участников
-       - Используй эмодзи для лучшей читаемости
+    3. СПРАВКА:
+       Если это /help или /start, верни следующий текст справки:
        
-    4. СПРАВКА ПО ИСПОЛЬЗОВАНИЮ:
        📌 <b>Как использовать бота:</b>
        
        Упомяните бота в группе с указанием периода:
@@ -52,10 +45,17 @@ export const telegramSummaryAgent = new Agent({
        💡 Резюме будет отправлено вам в личные сообщения!
        ⚠️ Убедитесь, что вы начали диалог с ботом (/start в личных сообщениях)
     
+    4. ФОРМАТ РЕЗЮМЕ:
+       - Краткое (не более 500 слов)
+       - Структурированное по темам
+       - Выделяй ключевые темы обсуждений
+       - Упоминай активных участников
+       - Используй эмодзи для читаемости
+       
     5. ВАЖНО:
-       - Если сообщений за указанный период нет, сообщи об этом пользователю
-       - Если не удалось отправить личное сообщение, попроси пользователя начать диалог с ботом
-       - Всегда сохраняй каждое новое сообщение в базу данных
+       - Если сообщений за период нет - скажи об этом
+       - НИКОГДА не используй инструменты отправки сообщений - это сделает workflow
+       - Просто верни текст ответа
        - Отвечай на русском языке
 `,
 
@@ -65,8 +65,6 @@ export const telegramSummaryAgent = new Agent({
     parseTimeCommandTool,
     storeMessageTool,
     getMessagesForPeriodTool,
-    sendDirectMessageTool,
-    sendGroupMessageTool,
   },
 
   memory: new Memory({
