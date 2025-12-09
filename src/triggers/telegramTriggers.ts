@@ -3,27 +3,6 @@
  *
  * This module provides Telegram bot event handling for Mastra workflows.
  * When Telegram messages are received, this trigger starts your workflow.
- *
- * PATTERN:
- * 1. Import registerTelegramTrigger and your workflow
- * 2. Call registerTelegramTrigger with a triggerType and handler
- * 3. Spread the result into the apiRoutes array in src/mastra/index.ts
- *
- * USAGE in src/mastra/index.ts:
- *
- * ```typescript
- * import { registerTelegramTrigger } from "../triggers/telegramTriggers";
- * import { telegramBotWorkflow } from "./workflows/telegramBotWorkflow";
- *
- * // In the apiRoutes array:
- * ...registerTelegramTrigger({
- *   triggerType: "telegram/message",
- *   handler: async (mastra, triggerInfo) => {
- *     const run = await telegramBotWorkflow.createRunAsync();
- *     return await run.start({ inputData: {} });
- *   }
- * })
- * ```
  */
 
 import type { ContentfulStatusCode } from "hono/utils/http-status";
@@ -40,8 +19,15 @@ if (!process.env.TELEGRAM_BOT_TOKEN) {
 export type TriggerInfoTelegramOnNewMessage = {
   type: "telegram/message";
   params: {
-    userName: string;
-    message: string;
+    chatId: number;
+    chatTitle?: string;
+    userId: number;
+    userName?: string;
+    firstName?: string;
+    messageText: string;
+    messageId: number;
+    isBotMentioned: boolean;
+    isGroupChat: boolean;
   };
   payload: any;
 };
@@ -65,16 +51,52 @@ export function registerTelegramTrigger({
         try {
           const payload = await c.req.json();
 
-          logger?.info("📝 [Telegram] payload", payload);
+          logger?.info("📝 [Telegram] Received webhook payload", { payload });
 
-          await handler(mastra, {
-            type: triggerType,
+          const message = payload.message || payload.channel_post;
+          
+          if (!message) {
+            logger?.info("📝 [Telegram] No message in payload, skipping");
+            return c.text("OK", 200);
+          }
+
+          const chat = message.chat;
+          const from = message.from || {};
+          const botUsername = process.env.TELEGRAM_BOT_USERNAME || "";
+          
+          const messageText = message.text || "";
+          const isBotMentioned = botUsername ? 
+            messageText.toLowerCase().includes(`@${botUsername.toLowerCase()}`) ||
+            (message.entities || []).some((e: any) => 
+              e.type === "mention" && 
+              messageText.substring(e.offset, e.offset + e.length).toLowerCase() === `@${botUsername.toLowerCase()}`
+            ) : false;
+
+          const isGroupChat = chat.type === "group" || chat.type === "supergroup" || chat.type === "channel";
+
+          const triggerInfo: TriggerInfoTelegramOnNewMessage = {
+            type: triggerType as "telegram/message",
             params: {
-              userName: payload.message.from.username,
-              message: payload.message.text,
+              chatId: chat.id,
+              chatTitle: chat.title || chat.first_name,
+              userId: from.id || chat.id,
+              userName: from.username,
+              firstName: from.first_name,
+              messageText: messageText,
+              messageId: message.message_id,
+              isBotMentioned,
+              isGroupChat,
             },
             payload,
-          } as TriggerInfoTelegramOnNewMessage);
+          };
+
+          logger?.info("📝 [Telegram] Processed message info", { 
+            chatId: triggerInfo.params.chatId,
+            isBotMentioned: triggerInfo.params.isBotMentioned,
+            isGroupChat: triggerInfo.params.isGroupChat,
+          });
+
+          await handler(mastra, triggerInfo);
 
           return c.text("OK", 200);
         } catch (error) {
