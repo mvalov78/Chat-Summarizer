@@ -163,3 +163,36 @@ if (Object.keys(mastra.getAgents()).length > 1) {
     "More than 1 agents found. Currently, more than 1 agents are not supported in the UI, since doing so will cause app state to be inconsistent.",
   );
 }
+
+async function setupTelegramWebhook() {
+  const botToken = process.env.TELEGRAM_BOT_TOKEN;
+  const replitDomains = process.env.REPLIT_DOMAINS;
+  
+  if (!botToken || !replitDomains) {
+    console.log("⚠️ [Webhook Setup] Missing TELEGRAM_BOT_TOKEN or REPLIT_DOMAINS, skipping webhook setup");
+    return;
+  }
+  
+  const productionDomain = replitDomains.split(",")[0];
+  const webhookUrl = `https://${productionDomain}/webhooks/telegram/action`;
+  
+  try {
+    const response = await fetch(
+      `https://api.telegram.org/bot${botToken}/setWebhook?url=${encodeURIComponent(webhookUrl)}`,
+      { method: "GET" }
+    );
+    const result = await response.json();
+    
+    if (result.ok) {
+      console.log(`✅ [Webhook Setup] Telegram webhook set to: ${webhookUrl}`);
+    } else {
+      console.error("❌ [Webhook Setup] Failed to set webhook:", result.description);
+    }
+  } catch (error) {
+    console.error("❌ [Webhook Setup] Error setting webhook:", error);
+  }
+}
+
+if (process.env.NODE_ENV === "production") {
+  setupTelegramWebhook();
+}
