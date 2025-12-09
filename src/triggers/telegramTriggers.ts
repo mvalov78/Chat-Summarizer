@@ -16,6 +16,69 @@ if (!process.env.TELEGRAM_BOT_TOKEN) {
   );
 }
 
+const processedUpdateIds = new Set<number>();
+const MAX_PROCESSED_IDS = 1000;
+
+function markAsProcessed(updateId: number): boolean {
+  if (processedUpdateIds.has(updateId)) {
+    return false;
+  }
+  
+  if (processedUpdateIds.size >= MAX_PROCESSED_IDS) {
+    const firstId = processedUpdateIds.values().next().value;
+    if (firstId !== undefined) {
+      processedUpdateIds.delete(firstId);
+    }
+  }
+  
+  processedUpdateIds.add(updateId);
+  return true;
+}
+
+const HELP_TEXT = `📌 <b>Как использовать бота:</b>
+
+<b>1. Добавьте бота в группу:</b>
+Добавьте @ResumerMvalovBot в вашу группу как участника. Бот начнёт мониторить сообщения только после добавления в группу.
+
+<b>2. Запросите резюме:</b>
+Упомяните бота в группе с указанием периода:
+• @ResumerMvalovBot 1d - резюме за последний день
+• @ResumerMvalovBot 10h - резюме за последние 10 часов  
+• @ResumerMvalovBot 30m - резюме за последние 30 минут
+• @ResumerMvalovBot 3d - резюме за последние 3 дня
+
+💡 Резюме будет отправлено вам в личные сообщения!
+
+⚠️ <b>Важно:</b>
+• Начните диалог с ботом (/start) чтобы получать резюме в ЛС
+• Бот собирает сообщения только с момента добавления в группу`;
+
+async function sendDirectHelp(chatId: number, logger: any): Promise<boolean> {
+  const botToken = process.env.TELEGRAM_BOT_TOKEN;
+  if (!botToken) return false;
+  
+  try {
+    const response = await fetch(
+      `https://api.telegram.org/bot${botToken}/sendMessage`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          chat_id: chatId,
+          text: HELP_TEXT,
+          parse_mode: "HTML",
+        }),
+      }
+    );
+    const result = await response.json();
+    logger?.info("✅ [Telegram] Sent help message directly", { success: result.ok });
+    return result.ok;
+  } catch (error) {
+    logger?.error("❌ [Telegram] Failed to send help message:", { error });
+    return false;
+  }
+}
+
 export type TriggerInfoTelegramOnNewMessage = {
   type: "telegram/message";
   params: {
@@ -50,8 +113,14 @@ export function registerTelegramTrigger({
         const logger = mastra.getLogger();
         try {
           const payload = await c.req.json();
+          const updateId = payload.update_id;
 
-          logger?.info("📝 [Telegram] Received webhook payload", { payload });
+          if (!markAsProcessed(updateId)) {
+            logger?.info("⏭️ [Telegram] Skipping duplicate update_id", { updateId });
+            return c.text("OK", 200);
+          }
+
+          logger?.info("📝 [Telegram] Received webhook payload", { updateId });
 
           const message = payload.message || payload.channel_post;
           
@@ -64,10 +133,8 @@ export function registerTelegramTrigger({
           const from = message.from || {};
           const botUsername = process.env.TELEGRAM_BOT_USERNAME || "";
           
-          // Handle both text messages and media captions
           const messageText = message.text || message.caption || "";
           
-          // Check for bot mention in text entities or caption entities
           const entities = message.entities || message.caption_entities || [];
           const isBotMentioned = botUsername ? 
             messageText.toLowerCase().includes(`@${botUsername.toLowerCase()}`) ||
@@ -77,6 +144,13 @@ export function registerTelegramTrigger({
             ) : false;
 
           const isGroupChat = chat.type === "group" || chat.type === "supergroup" || chat.type === "channel";
+
+          const isHelpCommand = messageText.trim() === "/help" || messageText.trim() === "/start";
+          if (isHelpCommand && !isGroupChat) {
+            logger?.info("⚡ [Telegram] Fast path: sending help directly");
+            await sendDirectHelp(chat.id, logger);
+            return c.text("OK", 200);
+          }
 
           const triggerInfo: TriggerInfoTelegramOnNewMessage = {
             type: triggerType as "telegram/message",
@@ -100,12 +174,14 @@ export function registerTelegramTrigger({
             isGroupChat: triggerInfo.params.isGroupChat,
           });
 
-          await handler(mastra, triggerInfo);
+          handler(mastra, triggerInfo).catch((error) => {
+            logger?.error("❌ [Telegram] Workflow handler error:", { error });
+          });
 
           return c.text("OK", 200);
         } catch (error) {
           logger?.error("Error handling Telegram webhook:", error);
-          return c.text("Internal Server Error", 500);
+          return c.text("OK", 200);
         }
       },
     }),
